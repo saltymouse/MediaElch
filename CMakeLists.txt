@@ -216,6 +216,14 @@ if(APPLE)
   target_sources(mediaelch PRIVATE MediaElch.icns)
   set_source_files_properties(MediaElch.icns PROPERTIES
             MACOSX_PACKAGE_LOCATION "Resources")
+  # Ninja generator ignores MACOSX_BUNDLE_INFO_PLIST when the template has no
+  # @VAR@ placeholders — copy it explicitly after every build.
+  add_custom_command(TARGET mediaelch POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+      "${CMAKE_CURRENT_SOURCE_DIR}/MediaElch.plist"
+      "$<TARGET_BUNDLE_CONTENT_DIR:mediaelch>/Info.plist"
+    COMMENT "Copying Info.plist into app bundle"
+  )
 endif()
 
 # ------------------------------------------------------------------------------
