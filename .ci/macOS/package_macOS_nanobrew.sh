@@ -180,32 +180,53 @@ macdeployqt MediaElch.app -verbose=2
 # so @rpath-based dependencies (e.g. libquazip) also resolve from the bundle.
 # Finally strip any remaining nanobrew LC_RPATH entries from all bundle binaries.
 
-print_info "Rewriting nanobrew library references in main binary"
+print_info "Rewriting nanobrew library references in app bundle"
 BINARY="MediaElch.app/Contents/MacOS/MediaElch"
 FW="@executable_path/../Frameworks"
 
 # Collect every absolute (non-system, non-@) dependency that points into nanobrew
 # or MacPorts and has a matching copy in Contents/Frameworks, then rewrite it.
-while IFS= read -r dep; do
-    basename_dep="$(basename "$dep")"
-    # Skip already-rewritten bundle-relative references
-    [[ "$dep" == @* ]] && continue
-    # Frameworks: rewrite to @executable_path/../Frameworks/<Foo>.framework/Versions/A/<Foo>
-    if [[ "$dep" == *.framework/* ]]; then
-        fw_name="${basename_dep}"
-        bundled_path="${FW}/${fw_name}.framework/Versions/A/${fw_name}"
-        if [[ -f "MediaElch.app/Contents/Frameworks/${fw_name}.framework/Versions/A/${fw_name}" ]]; then
-            print_info "  Rewriting: $dep → $bundled_path"
-            install_name_tool -change "$dep" "$bundled_path" "$BINARY"
+# Bundled dylibs (glib, openssl, libjpeg, ...) carry such references too, so this
+# runs on every bundle binary, not only the main one.
+rewrite_bundle_refs() {
+    local binary="$1" dep basename_dep fw_name bundled_path
+    while IFS= read -r dep; do
+        basename_dep="$(basename "$dep")"
+        # Skip already-rewritten bundle-relative references
+        [[ "$dep" == @* ]] && continue
+        # Frameworks: rewrite to @executable_path/../Frameworks/<Foo>.framework/Versions/A/<Foo>
+        if [[ "$dep" == *.framework/* ]]; then
+            fw_name="${basename_dep}"
+            bundled_path="${FW}/${fw_name}.framework/Versions/A/${fw_name}"
+            if [[ -f "MediaElch.app/Contents/Frameworks/${fw_name}.framework/Versions/A/${fw_name}" ]]; then
+                print_info "  Rewriting: $dep → $bundled_path"
+                install_name_tool -change "$dep" "$bundled_path" "$binary"
+            fi
+        # Flat dylibs: rewrite to @executable_path/../Frameworks/<lib>
+        elif [[ "$dep" == /opt/* || "$dep" == /usr/local/* ]]; then
+            if [[ -f "MediaElch.app/Contents/Frameworks/${basename_dep}" ]]; then
+                print_info "  Rewriting: $dep → ${FW}/${basename_dep}"
+                install_name_tool -change "$dep" "${FW}/${basename_dep}" "$binary"
+            fi
         fi
-    # Flat dylibs: rewrite to @executable_path/../Frameworks/<lib>
-    elif [[ "$dep" == /opt/* || "$dep" == /usr/local/* ]]; then
-        if [[ -f "MediaElch.app/Contents/Frameworks/${basename_dep}" ]]; then
-            print_info "  Rewriting: $dep → ${FW}/${basename_dep}"
-            install_name_tool -change "$dep" "${FW}/${basename_dep}" "$BINARY"
-        fi
-    fi
-done < <(otool -L "$BINARY" | awk 'NR>1{print $1}')
+    done < <(otool -L "$binary" | awk 'NR>1{print $1}')
+}
+
+# Every Mach-O in the bundle: the main binary, plugin and flat dylibs, and each
+# framework's own binary (macdeployqt misses e.g. QtCore's libb2 reference when
+# the nanobrew path is spelled /opt/nb/////opt/...).
+bundle_binaries() {
+    echo "$BINARY"
+    find MediaElch.app/Contents/PlugIns MediaElch.app/Contents/Frameworks \
+        -name "*.dylib" -type f 2>/dev/null
+    for fw in MediaElch.app/Contents/Frameworks/*.framework; do
+        echo "${fw}/Versions/A/$(basename "$fw" .framework)"
+    done
+}
+
+while IFS= read -r lib; do
+    rewrite_bundle_refs "$lib"
+done < <(bundle_binaries)
 
 # Add the Frameworks directory as an rpath so @rpath-based deps (e.g. libquazip)
 # also resolve from the bundle.
@@ -221,7 +242,7 @@ strip_nanobrew_rpaths() {
     mapfile -t rpaths < <(otool -l "$binary" | awk '/LC_RPATH/{found=1} found && /path /{print $2; found=0}')
     for rpath in "${rpaths[@]}"; do
         case "$rpath" in
-            /opt/nanobrew/*|"${NB_PREFIX}"*)
+            /opt/nanobrew/*|/opt/nb/*|"${NB_PREFIX}"*)
                 print_info "  Removing rpath '$rpath' from $(basename "$binary")"
                 install_name_tool -delete_rpath "$rpath" "$binary"
                 ;;
@@ -230,12 +251,12 @@ strip_nanobrew_rpaths() {
 }
 
 print_info "Stripping residual nanobrew rpaths from app bundle"
-strip_nanobrew_rpaths "$BINARY"
 while IFS= read -r lib; do
     strip_nanobrew_rpaths "$lib"
-done < <(find MediaElch.app/Contents/PlugIns MediaElch.app/Contents/Frameworks \
-             -name "*.dylib" -type f 2>/dev/null)
-codesign --force --sign - "MediaElch.app"
+done < <(bundle_binaries)
+# --deep: install_name_tool invalidated the signatures of the nested binaries edited
+# above, and dyld kills the app on Apple Silicon when it loads one.
+codesign --force --deep --sign - "MediaElch.app"
 
 #######################################################
 # Create DMG

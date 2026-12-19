@@ -227,10 +227,11 @@ The script:
 1. Verifies `build/release/MediaElch.app` exists.
 2. Downloads `libmediainfo`, `ffmpeg`, and `create-dmg` into `third_party/packaging_macOS_nanobrew/` (cached on subsequent runs).
 3. Runs `macdeployqt` to bundle Qt frameworks into `Contents/Frameworks/`.
-4. **Rewrites absolute library references** in the main binary to bundle-relative
+4. **Rewrites absolute library references** in the main binary and every bundled dylib and framework to bundle-relative
    `@executable_path/../Frameworks/...` paths (see note below).
 5. Strips any residual nanobrew `LC_RPATH` entries from all bundle binaries.
-6. Re-signs the bundle and creates the DMG with `create-dmg`.
+6. Re-signs the bundle with `codesign --deep` (the edits above invalidate the nested
+   dylibs' signatures) and creates the DMG with `create-dmg`.
 
 The DMG is placed in the repo root as `MediaElch_macOS_nanobrew_<version>.dmg`.
 
@@ -319,5 +320,5 @@ fatal abort.
 
 **Fix**: Always use the packaging script (`.ci/macOS/package_macOS_nanobrew.sh`) rather
 than running `macdeployqt` manually. The script rewrites all absolute nanobrew paths
-in the main binary to bundle-relative `@executable_path/../Frameworks/...` references
+in the main binary and bundled dylibs to bundle-relative `@executable_path/../Frameworks/...` references
 after `macdeployqt` runs.
