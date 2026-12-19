@@ -25,6 +25,7 @@
 #include "media_center/kodi/TvShowXmlReader.h"
 #include "media_center/kodi/TvShowXmlWriter.h"
 #include "settings/Settings.h"
+#include "utils/Fs.h"
 
 #include <QApplication>
 #include <QDir>
@@ -78,7 +79,7 @@ bool KodiXml::saveMovie(Movie* movie)
     auto dataFiles = Settings::instance()->dataFiles(DataFileType::MovieNfo);
     for (DataFile& dataFile : dataFiles) {
         QString saveFileName = dataFile.saveFileName(fi.fileName(), SeasonNumber::NoSeason, movie->files().count() > 1);
-        QString saveFilePath = fi.absolutePath() + "/" + saveFileName;
+        QString saveFilePath = mediaelch::utils::resolvedWritePath(fi.absolutePath() + "/" + saveFileName);
         QDir saveFileDir = QFileInfo(saveFilePath).dir();
         if (!saveFileDir.exists()) {
             saveFileDir.mkpath(".");
@@ -207,16 +208,16 @@ QString KodiXml::nfoFilePath(Movie* movie)
         return nfoFile;
     }
     QFileInfo fi(movie->files().first().toString());
-    if (!fi.isFile()) {
+    if (!mediaelch::utils::fileExists(movie->files().first().toString())) {
         qCWarning(generic) << "First file of the movie is not readable" << movie->files().at(0);
         return nfoFile;
     }
 
     for (DataFile dataFile : Settings::instance()->dataFiles(DataFileType::MovieNfo)) {
         QString file = dataFile.saveFileName(fi.fileName(), SeasonNumber::NoSeason, movie->files().count() > 1);
-        QFileInfo nfoFi(fi.absolutePath() + "/" + file);
-        if (nfoFi.exists()) {
-            nfoFile = fi.absolutePath() + "/" + file;
+        QString resolved = mediaelch::utils::resolvedExistingPath(fi.absolutePath() + "/" + file);
+        if (!resolved.isEmpty()) {
+            nfoFile = resolved;
             break;
         }
     }
@@ -232,16 +233,16 @@ QString KodiXml::nfoFilePath(TvShowEpisode* episode)
         return nfoFile;
     }
     QFileInfo fi(episode->files().first().toString());
-    if (!fi.isFile()) {
+    if (!mediaelch::utils::fileExists(episode->files().first().toString())) {
         qCWarning(generic) << "[KodiXml] First file of the episode is not readable" << episode->files().first();
         return nfoFile;
     }
 
     for (DataFile dataFile : Settings::instance()->dataFiles(DataFileType::TvShowEpisodeNfo)) {
         QString file = dataFile.saveFileName(fi.fileName(), SeasonNumber::NoSeason, episode->files().size() > 1);
-        QFileInfo nfoFi(fi.absolutePath() + "/" + file);
-        if (nfoFi.exists()) {
-            nfoFile = fi.absolutePath() + "/" + file;
+        QString resolved = mediaelch::utils::resolvedExistingPath(fi.absolutePath() + "/" + file);
+        if (!resolved.isEmpty()) {
+            nfoFile = resolved;
             break;
         }
     }
@@ -258,9 +259,9 @@ QString KodiXml::nfoFilePath(TvShow* show)
     }
 
     for (DataFile dataFile : Settings::instance()->dataFiles(DataFileType::TvShowNfo)) {
-        QFile file(show->dir().filePath(dataFile.saveFileName("")));
-        if (file.exists()) {
-            nfoFile = file.fileName();
+        QString resolved = mediaelch::utils::resolvedExistingPath(show->dir().filePath(dataFile.saveFileName("")));
+        if (!resolved.isEmpty()) {
+            nfoFile = resolved;
             break;
         }
     }
@@ -281,16 +282,16 @@ QString KodiXml::nfoFilePath(Concert* concert)
         return nfoFile;
     }
     QFileInfo fi(concert->files().first().toString());
-    if (!fi.isFile()) {
+    if (!mediaelch::utils::fileExists(concert->files().first().toString())) {
         qCWarning(generic) << "[KodiXml] First file of the concert is not readable" << concert->files().at(0);
         return nfoFile;
     }
 
     for (DataFile dataFile : Settings::instance()->dataFiles(DataFileType::ConcertNfo)) {
         QString file = dataFile.saveFileName(fi.fileName(), SeasonNumber::NoSeason, concert->files().size() > 1);
-        QFileInfo nfoFi(fi.absolutePath() + "/" + file);
-        if (nfoFi.exists()) {
-            nfoFile = fi.absolutePath() + "/" + file;
+        QString resolved = mediaelch::utils::resolvedExistingPath(fi.absolutePath() + "/" + file);
+        if (!resolved.isEmpty()) {
+            nfoFile = resolved;
             break;
         }
     }
@@ -601,8 +602,7 @@ QString KodiXml::actorImageName(Movie* movie, Actor actor)
     QString actorName = actor.name;
     actorName = actorName.replace(" ", "_");
     QString path = fi.absolutePath() + "/" + ".actors" + "/" + actorName + ".jpg";
-    fi.setFile(path);
-    if (fi.isFile()) {
+    if (mediaelch::utils::fileExists(path)) {
         return path;
     }
     return QString();
@@ -774,8 +774,7 @@ QString KodiXml::actorImageName(TvShow* show, Actor actor)
     QString actorName = actor.name;
     actorName = actorName.replace(" ", "_");
     QString fileName = show->dir().subDir(".actors").filePath(actorName + ".jpg");
-    QFileInfo fi(fileName);
-    if (fi.isFile()) {
+    if (mediaelch::utils::fileExists(fileName)) {
         return fileName;
     }
     return QString();
@@ -790,8 +789,7 @@ QString KodiXml::actorImageName(TvShowEpisode* episode, Actor actor)
     QString actorName = actor.name;
     actorName = actorName.replace(" ", "_");
     QString path = fi.absolutePath() + "/" + ".actors" + "/" + actorName + ".jpg";
-    fi.setFile(path);
-    if (fi.isFile()) {
+    if (mediaelch::utils::fileExists(path)) {
         return path;
     }
     return QString();
@@ -815,10 +813,9 @@ bool KodiXml::loadTvShow(TvShow* show, QString initialNfoContent)
 
         QString nfoFile;
         for (DataFile dataFile : Settings::instance()->dataFiles(DataFileType::TvShowNfo)) {
-            QString file = dataFile.saveFileName("");
-            QFileInfo nfoFi(show->dir().filePath(file));
-            if (nfoFi.exists()) {
-                nfoFile = show->dir().filePath(file);
+            QString nfoPath = show->dir().filePath(dataFile.saveFileName(""));
+            if (mediaelch::utils::fileExists(nfoPath)) {
+                nfoFile = nfoPath;
                 break;
             }
         }
@@ -942,7 +939,7 @@ bool KodiXml::saveTvShow(TvShow* show)
     persistence.update(show);
 
     for (DataFile dataFile : Settings::instance()->dataFiles(DataFileType::TvShowNfo)) {
-        QString saveFilePath = show->dir().filePath(dataFile.saveFileName(""));
+        QString saveFilePath = mediaelch::utils::resolvedWritePath(show->dir().filePath(dataFile.saveFileName("")));
         QDir saveFileDir = QFileInfo(saveFilePath).dir();
         if (!saveFileDir.exists()) {
             saveFileDir.mkpath(".");
@@ -1063,7 +1060,7 @@ bool KodiXml::saveTvShowEpisode(TvShowEpisode* episode)
     for (DataFile dataFile : Settings::instance()->dataFiles(DataFileType::TvShowEpisodeNfo)) {
         QString saveFileName =
             dataFile.saveFileName(fi.fileName(), SeasonNumber::NoSeason, episode->files().count() > 1);
-        QString saveFilePath = fi.absolutePath() + "/" + saveFileName;
+        QString saveFilePath = mediaelch::utils::resolvedWritePath(fi.absolutePath() + "/" + saveFileName);
         QDir saveFileDir = QFileInfo(saveFilePath).dir();
         if (!saveFileDir.exists()) {
             saveFileDir.mkpath(".");
